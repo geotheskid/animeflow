@@ -1,8 +1,8 @@
-// HiAnime API wrapper — self-hosted instance
-// Deploy https://github.com/metahat/hianime-api on Render/Railway/localhost
-// Default: localhost:4000
+// Anime metadata and discovery powered by the public AniList GraphQL API.
+// Streaming is intentionally handed off to official/licensed services listed by AniList.
+// No self-hosted scraping backend is required for browsing or search.
 
-const API_BASE = localStorage.getItem('animeflow:apiBase') || 'http://localhost:4000';
+const API_URL = 'https://graphql.anilist.co';
 
 export interface AnimeResult {
   id: string;
@@ -28,6 +28,7 @@ export interface AnimeInfo {
       id: string;
       name: string;
       poster: string;
+      banner?: string;
       description: string;
       stats: {
         rating: string;
@@ -45,13 +46,8 @@ export interface AnimeInfo {
       malscore?: string;
     };
   };
-  seasons?: Array<{
-    id: string;
-    name: string;
-    title: string;
-    poster: string;
-    isCurrent: boolean;
-  }>;
+  externalLinks: Array<{ site: string; url: string; type?: string }>;
+  seasons?: Array<{ id: string; name: string; title: string; poster: string; isCurrent: boolean }>;
   relatedAnimes?: AnimeResult[];
   recommendedAnimes?: AnimeResult[];
 }
@@ -77,100 +73,214 @@ export interface EpisodeServers {
 }
 
 export interface StreamSource {
-  sources: Array<{
-    url: string;
-    isM3U8: boolean;
-    quality?: string;
-  }>;
-  subtitles: Array<{
-    lang: string;
-    url: string;
-  }>;
-  headers?: {
-    Referer?: string;
-    'User-Agent'?: string;
-  };
-  anilistID?: number;
-  malID?: number;
+  sources: Array<{ url: string; isM3U8: boolean; quality?: string }>;
+  subtitles: Array<{ lang: string; url: string }>;
 }
 
-async function apiFetch<T>(endpoint: string): Promise<T> {
-  const url = `${API_BASE}${endpoint}`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`API error ${resp.status}: ${url}`);
-  const json = await resp.json();
-  if (!json.success) throw new Error(json.message || 'API request failed');
-  return json.data as T;
+type AniListMedia = {
+  id: number;
+  title?: { romaji?: string | null; english?: string | null; native?: string | null };
+  coverImage?: { large?: string | null; extraLarge?: string | null };
+  bannerImage?: string | null;
+  description?: string | null;
+  format?: string | null;
+  episodes?: number | null;
+  duration?: number | null;
+  averageScore?: number | null;
+  seasonYear?: number | null;
+  startDate?: { year?: number | null; month?: number | null; day?: number | null };
+  status?: string | null;
+  genres?: string[];
+  studios?: { nodes?: Array<{ name: string }> };
+  externalLinks?: Array<{ site: string; url: string; type?: string | null }>;
+};
+
+const MEDIA_FIELDS = `
+  id
+  title { romaji english native }
+  coverImage { large extraLarge }
+  bannerImage
+  format
+  episodes
+  duration
+  averageScore
+  seasonYear
+  startDate { year month day }
+  status
+  genres
+  studios { nodes { name } }
+`;
+
+function mapMedia(m: AniListMedia): AnimeResult {
+  const name = m.title?.english || m.title?.romaji || m.title?.native || 'Untitled anime';
+  return {
+    id: String(m.id),
+    name,
+    jname: m.title?.native || m.title?.romaji || '',
+    poster: m.coverImage?.extraLarge || m.coverImage?.large || '',
+    duration: m.duration ? `${m.duration} min` : '',
+    type: m.format || 'ANIME',
+    rating: m.averageScore ? (m.averageScore / 10).toFixed(1) : '',
+    episodes: { sub: m.episodes || 0, dub: 0 },
+  };
+}
+
+async function queryAniList<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  const response = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  });
+  if (!response.ok) {
+    throw new Error(`AniList request failed (${response.status}). Please try again in a moment.`);
+  }
+  const payload = await response.json();
+  if (payload.errors?.length) {
+    throw new Error(payload.errors.map((e: { message?: string }) => e.message || 'AniList API error').join('; '));
+  }
+  if (!payload.data) throw new Error('AniList returned an empty response.');
+  return payload.data as T;
+}
+
+async function getPage(args: {
+  search?: string;
+  page?: number;
+  sort?: string[];
+  seasonYear?: number;
+}): Promise<SearchResponse> {
+  const query = `
+    query ($page: Int, $search: String, $sort: [MediaSort], $seasonYear: Int) {
+      Page(page: $page, perPage: 24) {
+        pageInfo { currentPage hasNextPage total }
+        media(type: ANIME, isAdult: false, search: $search, sort: $sort, seasonYear: $seasonYear) {
+          ${MEDIA_FIELDS}
+        }
+      }
+    }
+  `;
+  const data = await queryAniList<{ Page: { pageInfo: SearchResponse; media: AniListMedia[] } }>(
+    query,
+    { page: args.page || 1, search: args.search || null, sort: args.sort || ['TRENDING_DESC', 'POPULARITY_DESC'], seasonYear: args.seasonYear || null }
+  );
+  return {
+    ...data.Page.pageInfo,
+    animes: (data.Page.media || []).map(mapMedia),
+  };
 }
 
 export const animeApi = {
-  // Home page data
   async getHome() {
-    return apiFetch<{
-      spotlightAnimes: AnimeResult[];
-      trendingAnimes: AnimeResult[];
-      latestEpisodeAnimes: AnimeResult[];
-      topUpcomingAnimes: AnimeResult[];
-      topAiringAnimes: AnimeResult[];
-      mostPopularAnimes: AnimeResult[];
-      mostFavoriteAnimes: AnimeResult[];
-      latestCompletedAnimes: AnimeResult[];
-    }>('/api/v2/hianime/home');
+    const [spotlight, trending, latest, popular, upcoming, airing, favorites, completed] = await Promise.all([
+      getPage({ sort: ['TRENDING_DESC'] }),
+      getPage({ sort: ['TRENDING_DESC'] }),
+      getPage({ sort: ['UPDATED_AT_DESC'] }),
+      getPage({ sort: ['POPULARITY_DESC'] }),
+      getPage({ sort: ['POPULARITY_DESC'], seasonYear: new Date().getFullYear() }),
+      getPage({ sort: ['SCORE_DESC'] }),
+      getPage({ sort: ['FAVOURITES_DESC'] }),
+      getPage({ sort: ['END_DATE_DESC'] }),
+    ]);
+    return {
+      spotlightAnimes: spotlight.animes.slice(0, 8),
+      trendingAnimes: trending.animes,
+      latestEpisodeAnimes: latest.animes,
+      topUpcomingAnimes: upcoming.animes,
+      topAiringAnimes: airing.animes,
+      mostPopularAnimes: popular.animes,
+      mostFavoriteAnimes: favorites.animes,
+      latestCompletedAnimes: completed.animes,
+    };
   },
 
-  // Search
-  async search(query: string, page = 1, filters?: Record<string, string>) {
-    const params = new URLSearchParams({ q: query, page: String(page), ...filters });
-    return apiFetch<SearchResponse>(`/api/v2/hianime/search?${params}`);
+  async search(query: string, page = 1) {
+    return getPage({ search: query, page, sort: ['SEARCH_MATCH', 'POPULARITY_DESC'] });
   },
 
-  // Autocomplete suggestions
   async suggest(query: string) {
-    return apiFetch<{ suggestions: Array<{ id: string; name: string; poster: string; jname: string }> }>(
-      `/api/v2/hianime/search/suggestion?q=${encodeURIComponent(query)}`
-    );
+    const result = await getPage({ search: query, page: 1, sort: ['SEARCH_MATCH'] });
+    return {
+      suggestions: result.animes.slice(0, 8).map(a => ({
+        id: a.id, name: a.name, poster: a.poster, jname: a.jname || '',
+      })),
+    };
   },
 
-  // Anime details
   async getAnimeInfo(id: string) {
-    return apiFetch<AnimeInfo>(`/api/v2/hianime/anime/${id}`);
+    const query = `
+      query ($id: Int) {
+        Media(id: $id, type: ANIME, isAdult: false) {
+          ${MEDIA_FIELDS}
+          description(asHtml: false)
+          externalLinks { site url type }
+        }
+      }
+    `;
+    const data = await queryAniList<{ Media: AniListMedia | null }>(query, { id: Number(id) });
+    const m = data.Media;
+    if (!m) throw new Error('Anime not found.');
+    const mapped = mapMedia(m);
+    return {
+      anime: {
+        info: {
+          id: mapped.id,
+          name: mapped.name,
+          poster: mapped.poster,
+          banner: m.bannerImage || '',
+          description: m.description || '',
+          stats: {
+            rating: mapped.rating,
+            quality: '',
+            episodes: { sub: m.episodes || 0, dub: 0 },
+            type: mapped.type,
+            duration: mapped.duration,
+          },
+        },
+        moreInfo: {
+          aired: m.seasonYear ? String(m.seasonYear) : '',
+          genres: m.genres || [],
+          status: m.status || '',
+          studios: (m.studios?.nodes || []).map(s => s.name).join(', '),
+          malscore: mapped.rating,
+        },
+      },
+      externalLinks: (m.externalLinks || []).filter(link => link.url && link.type !== 'STREAMING' ? true : Boolean(link.url)),
+      seasons: [],
+      relatedAnimes: [],
+      recommendedAnimes: [],
+    } as AnimeInfo;
   },
 
-  // Episode list
-  async getEpisodes(animeId: string) {
-    return apiFetch<{ totalEpisodes: number; episodes: Episode[] }>(
-      `/api/v2/hianime/anime/${animeId}/episodes`
-    );
+  // AniList is a metadata catalogue, not a video host. Episode playback is provided
+  // by licensed streaming services linked from each anime's detail page.
+  async getEpisodes(_animeId: string) {
+    return { totalEpisodes: 0, episodes: [] as Episode[] };
   },
 
-  // Servers for an episode
-  async getServers(episodeId: string) {
-    return apiFetch<EpisodeServers>(
-      `/api/v2/hianime/episode/servers?animeEpisodeId=${encodeURIComponent(episodeId)}`
-    );
-  },
-
-  // Streaming source
-  async getSource(episodeId: string, server = 'hd-1', category: 'sub' | 'dub' | 'raw' = 'sub') {
-    return apiFetch<StreamSource>(
-      `/api/v2/hianime/episode/sources?animeEpisodeId=${encodeURIComponent(episodeId)}&server=${server}&category=${category}`
-    );
-  },
-
-  // Category browsing
   async getCategory(category: string, page = 1) {
-    return apiFetch<SearchResponse>(`/api/v2/hianime/${category}?page=${page}`);
+    const sortByCategory: Record<string, string[]> = {
+      trending: ['TRENDING_DESC'],
+      'most-popular': ['POPULARITY_DESC'],
+      'most-favorite': ['FAVOURITES_DESC'],
+      'top-airing': ['SCORE_DESC'],
+      'recently-completed': ['END_DATE_DESC'],
+      'latest-episodes': ['UPDATED_AT_DESC'],
+      upcoming: ['POPULARITY_DESC'],
+    };
+    return getPage({ page, sort: sortByCategory[category] || ['POPULARITY_DESC'] });
   },
 
-  // Genre browsing
   async getGenre(genre: string, page = 1) {
-    return apiFetch<SearchResponse>(`/api/v2/hianime/genre/${genre}?page=${page}`);
-  },
-
-  // Schedule
-  async getSchedule(date: string) {
-    return apiFetch<{ scheduledAnimes: AnimeResult[] }>(
-      `/api/v2/hianime/schedule?date=${date}`
-    );
+    const query = `
+      query ($page: Int, $genre: String) {
+        Page(page: $page, perPage: 24) {
+          pageInfo { currentPage hasNextPage total }
+          media(type: ANIME, isAdult: false, genre_in: [$genre], sort: [POPULARITY_DESC]) {
+            ${MEDIA_FIELDS}
+          }
+        }
+      }
+    `;
+    const data = await queryAniList<{ Page: { pageInfo: SearchResponse; media: AniListMedia[] } }>(query, { page, genre });
+    return { ...data.Page.pageInfo, animes: (data.Page.media || []).map(mapMedia) };
   },
 };
