@@ -1,5 +1,4 @@
 import { useStore, type ThemeConfig } from '../store/useStore';
-import { useState } from 'react';
 
 const presets: { name: string; theme: Partial<ThemeConfig> }[] = [
   { name: 'Purple Night', theme: { primary: '#8b5cf6', bg: '#0a0a0f', surface: '#141420', text: '#e4e4e7', accent: '#a78bfa' } },
@@ -14,9 +13,6 @@ const presets: { name: string; theme: Partial<ThemeConfig> }[] = [
 
 export default function SettingsPage() {
   const { theme, setTheme } = useStore();
-  const [apiBase, setApiBase] = useState(() => localStorage.getItem('animeflow_api') || 'http://localhost:4000');
-
-  const saveApi = () => { localStorage.setItem('animeflow_api', apiBase); window.location.reload(); };
 
   const ColorInput = ({ label, field }: { label: string; field: keyof ThemeConfig }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -30,26 +26,13 @@ export default function SettingsPage() {
     <div style={{ padding: '20px 28px', overflowY: 'auto', height: '100%', maxWidth: 640 }}>
       <h2 style={{ color: 'var(--text)', fontSize: 20, marginBottom: 24 }}>Settings</h2>
 
-      {/* API Server */}
-      <div style={{ marginBottom: 32 }}>
-        <h3 style={{ color: 'var(--text)', fontSize: 15, marginBottom: 10 }}>API Server</h3>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input value={apiBase} onChange={e => setApiBase(e.target.value)} style={{
-            flex: 1, background: 'var(--surface)', border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 'var(--radius)', padding: '8px 12px', color: 'var(--text)',
-            fontSize: 14, fontFamily: 'monospace', outline: 'none'
-          }} placeholder="http://localhost:4000" />
-          <button onClick={saveApi} style={{
-            background: 'var(--primary)', color: '#fff', border: 'none',
-            borderRadius: 'var(--radius)', padding: '8px 18px', cursor: 'pointer', fontSize: 13, fontFamily: 'var(--font)'
-          }}>Save</button>
-        </div>
-        <p style={{ color: 'var(--text-dim)', fontSize: 12, marginTop: 6 }}>
-          URL of your self-hosted HiAnime API instance
+      <div style={{ marginBottom: 32, background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 16 }}>
+        <h3 style={{ color: 'var(--text)', fontSize: 15, margin: '0 0 8px' }}>Anime catalogue</h3>
+        <p style={{ color: 'var(--text-dim)', fontSize: 12, margin: 0, lineHeight: 1.6 }}>
+          AnimeFlow uses the public AniList catalogue for search, posters, descriptions, genres, and release information. No separate local API server is required. Viewing availability is shown through provider links on each title.
         </p>
       </div>
 
-      {/* Theme presets */}
       <div style={{ marginBottom: 32 }}>
         <h3 style={{ color: 'var(--text)', fontSize: 15, marginBottom: 10 }}>Theme Presets</h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 8 }}>
@@ -69,7 +52,6 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* Custom colors */}
       <div style={{ marginBottom: 32 }}>
         <h3 style={{ color: 'var(--text)', fontSize: 15, marginBottom: 10 }}>Custom Colors</h3>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 16 }}>
@@ -82,16 +64,12 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* Typography */}
       <div style={{ marginBottom: 32 }}>
         <h3 style={{ color: 'var(--text)', fontSize: 15, marginBottom: 10 }}>Typography</h3>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ color: 'var(--text)', fontSize: 13, flex: 1 }}>Font</span>
-            <select value={theme.font} onChange={e => setTheme({ font: e.target.value })} style={{
-              background: 'var(--bg)', color: 'var(--text)', border: '1px solid rgba(255,255,255,0.08)',
-              borderRadius: 6, padding: '4px 10px', fontSize: 13
-            }}>
+            <select value={theme.font} onChange={e => setTheme({ font: e.target.value })} style={{ background: 'var(--bg)', color: 'var(--text)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, padding: '4px 10px', fontSize: 13 }}>
               {['Inter', 'system-ui', 'JetBrains Mono', 'Fira Code', 'Poppins', 'Nunito', 'Outfit'].map(f => <option key={f} value={f}>{f}</option>)}
             </select>
           </div>
@@ -108,12 +86,10 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* About */}
       <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 40 }}>
         <h3 style={{ color: 'var(--text)', fontSize: 15, margin: '0 0 8px' }}>AnimeFlow</h3>
         <p style={{ color: 'var(--text-dim)', fontSize: 13, margin: 0, lineHeight: 1.6 }}>
-          A beautiful, ad-free anime streaming app for Linux. Built with Electron, React, and hls.js.
-          Powered by HiAnime API for a comprehensive anime library with sub, dub, and multiple server options.
+          A customizable anime discovery app for Linux. Built with Electron and React, with catalogue data from AniList and viewing links supplied by listed providers.
         </p>
       </div>
     </div>
