@@ -2,6 +2,10 @@
   "name": "animeflow",
   "version": "1.0.0",
   "description": "Premium anime streaming desktop app — zero ads, full customization",
+  "author": {
+    "name": "AnimeFlow",
+    "email": "actions@users.noreply.github.com"
+  },
   "main": "dist/main/index.js",
   "scripts": {
     "dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
@@ -48,7 +52,8 @@
     ],
     "linux": {
       "target": ["AppImage", "deb"],
-      "category": "Video"
+      "category": "Video",
+      "maintainer": "AnimeFlow <actions@users.noreply.github.com>"
     },
     "files": [
       "dist/**/*"
